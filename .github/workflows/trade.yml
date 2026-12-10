@@ -1,0 +1,33 @@
+name: overnight-paper-trading
+on:
+  schedule:
+    # Two slots per job so it works in both US daylight-saving and standard time.
+    # The script reads the market clock and exits if it is the wrong slot, a holiday or a half-day.
+    - cron: "47 12 * * 1-5"   # sell at open: 08:47 ET in summer (also fallback check)
+    - cron: "47 13 * * 1-5"   # sell at open: 08:47 ET in winter / fallback check in summer
+    - cron: "7 19 * * 1-5"    # buy at close: 15:07 ET in summer
+    - cron: "7 20 * * 1-5"    # buy at close: 15:07 ET in winter
+  workflow_dispatch:
+    inputs:
+      mode: { description: "buy, sell or report", default: "report" }
+concurrency: { group: trading, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      # LIVE_TRADING_CONFIRM is intentionally NOT set: paper trading only.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - name: Pick mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "m=${{ inputs.mode }}" >> $GITHUB_OUTPUT
+          elif [ "$(date -u +%H)" -ge 17 ]; then echo "m=buy" >> $GITHUB_OUTPUT
+          else echo "m=sell" >> $GITHUB_OUTPUT; fi
+      - run: python overnight.py ${{ steps.mode.outputs.m }}
